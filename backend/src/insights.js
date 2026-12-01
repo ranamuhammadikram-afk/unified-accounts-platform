@@ -200,6 +200,7 @@ function explain(o) {
   const M = (n) => money(n, currency);
   const reasons = [];
   const checks = [];
+  const reclassified = [];
 
   if (!hasData(cur) && !hasData(prev)) {
     return {
@@ -273,8 +274,24 @@ function explain(o) {
       .filter((x) => x.d !== 0 && Math.sign(x.d) === Math.sign(dExpense) && Math.abs(x.d) >= Math.abs(dExpense) * 0.15)
       .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
       .slice(0, 2);
+    // Categories that moved the other way (e.g. supplies down while utilities went up).
+    const offsets = EXPENSE_CATEGORIES.map((c) => ({ c, d: round2(cur.expenseByCategory[c] - prev.expenseByCategory[c]) }))
+      .filter((x) => x.d !== 0 && Math.sign(x.d) !== Math.sign(dExpense))
+      .sort((a, b) => Math.abs(b.d) - Math.abs(a.d));
+    const catTxt = (x) => `${CATEGORY_LABEL[x.c]} (${x.d > 0 ? "+" : "−"}${M(x.d)})`;
     if (cats.length) {
-      t += ` Most of the change is in ${cats.map((x) => `${CATEGORY_LABEL[x.c]} (${x.d > 0 ? "+" : "−"}${M(x.d)})`).join(" and ")}.`;
+      const bigOffset = offsets[0] && Math.abs(offsets[0].d) >= Math.abs(cats[0].d) * 0.25 ? offsets[0] : null;
+      t += ` Most of the change is in ${cats.map(catTxt).join(" and ")}${bigOffset ? `, partly offset by ${catTxt(bigOffset)}` : ""}.`;
+      // A category that appears from nothing while another drops by a similar amount usually means
+      // purchases were entered under a different category, not that spending really changed.
+      const top = cats[0];
+      const zero = (c) => prev.expenseByCategory[c] === 0 || cur.expenseByCategory[c] === 0;
+      if (scope !== "total" && bigOffset && Math.abs(bigOffset.d) >= Math.abs(top.d) * 0.6 && (zero(top.c) || zero(bigOffset.c))) {
+        const first = CATEGORY_LABEL[top.c];
+        reclassified.push(
+          `${first.charAt(0).toUpperCase()}${first.slice(1)} ${top.d > 0 ? "went up" : "went down"} by ${M(top.d)} while ${CATEGORY_LABEL[bigOffset.c]} ${bigOffset.d > 0 ? "went up" : "went down"} by ${M(bigOffset.d)}. Check whether some purchases are now entered under a different category; if so, the real change in spending is smaller than it looks.`
+        );
+      }
     }
     const names = new Set([...Object.keys(cur.suppliers), ...Object.keys(prev.suppliers)]);
     const sup = [...names]
@@ -448,6 +465,24 @@ function explain(o) {
     const list = o.missingSalesDates.slice(0, 6).map(dayLabel).join(", ");
     const more = o.missingSalesDates.length > 6 ? ` and ${o.missingSalesDates.length - 6} more` : "";
     checks.push({ level: "warn", text: `No sales were entered on ${o.missingSalesDates.length} day${o.missingSalesDates.length === 1 ? "" : "s"} (${list}${more}). If the business was open, entries may be missing.` });
+  }
+  for (const text of reclassified) checks.push({ level: "warn", text });
+  if (scope === "total") {
+    for (const b of parts) {
+      for (const k of EXPENSE_CATEGORIES) {
+        const a = b.cur.expenseByCategory[k];
+        const was = b.prev.expenseByCategory[k];
+        if (was === 0 && a > 0 && a >= Math.max(b.cur.expense * 0.2, 1)) {
+          const fell = EXPENSE_CATEGORIES.filter((o) => o !== k && b.prev.expenseByCategory[o] - b.cur.expenseByCategory[o] >= a * 0.6);
+          if (fell.length) {
+            checks.push({
+              level: "warn",
+              text: `${b.name}: ${CATEGORY_LABEL[k]} purchases of ${M(a)} appear this month for the first time while ${CATEGORY_LABEL[fell[0]]} dropped by ${M(b.prev.expenseByCategory[fell[0]] - b.cur.expenseByCategory[fell[0]])}. Check whether purchases are now entered under a different category.`,
+            });
+          }
+        }
+      }
+    }
   }
   const missingSalary = scope === "total" ? parts.filter((b) => b.cur.salary === 0 && b.prev.salary > 0).map((b) => b.name) : cur.salary === 0 && prev.salary > 0 ? ["x"] : [];
   if (missingSalary.length && dNet > 0) {
