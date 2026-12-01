@@ -5,8 +5,9 @@ import "jspdf-autotable";
 import { api } from "../api";
 import { useAuth } from "../context/AuthContext.jsx";
 import { TopBar, TopLink, PageHead, Figure, Icon, BizIcon } from "../components/ui.jsx";
-import { fmt, firstOfMonthStr, todayStr, niceDate, niceDateTime, greeting, humanize } from "../format.js";
+import { fmt, firstOfMonthStr, todayStr, niceDate, niceDateTime, niceMonth, greeting, humanize } from "../format.js";
 import { pdfHeader, pdfFooter, tableStyle, GREEN } from "../pdfBrand.js";
+import MonthlyReview from "../components/MonthlyReview.jsx";
 
 const NUM_COLS = { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {}, 7: {}, 8: {} };
 Object.keys(NUM_COLS).forEach((k) => (NUM_COLS[k] = { halign: "right" }));
@@ -15,6 +16,10 @@ Object.keys(NUM_COLS).forEach((k) => (NUM_COLS[k] = { halign: "right" }));
 function withCashCard(aggregate) {
   const sum = (key) => aggregate.perBusiness.reduce((s, b) => s + Number(b[key] || 0), 0);
   return { ...aggregate.grandTotal, salesCash: sum("salesCash"), salesCard: sum("salesCard") };
+}
+
+function niceMonthName(ym) {
+  return niceMonth(ym).split(" ")[0];
 }
 
 export default function SuperAdminDashboard() {
@@ -34,6 +39,30 @@ export default function SuperAdminDashboard() {
   const [auditError, setAuditError] = useState("");
   const [auditLoading, setAuditLoading] = useState(false);
   const [auditShown, setAuditShown] = useState(10);
+
+  const [reviewBanner, setReviewBanner] = useState(null);
+
+  // A new month's review is announced at the top of the page until the owner opens or dismisses it.
+  const handleReviewLoaded = useCallback((res) => {
+    let seen = null;
+    try {
+      seen = localStorage.getItem("uap_review_seen");
+    } catch {
+      /* storage unavailable */
+    }
+    if (!res.partial && res.month && seen !== res.month && res.total && res.total.analysis) {
+      setReviewBanner({ month: res.month, headline: res.total.analysis.headline });
+    }
+  }, []);
+
+  function closeReviewBanner() {
+    try {
+      if (reviewBanner) localStorage.setItem("uap_review_seen", reviewBanner.month);
+    } catch {
+      /* storage unavailable */
+    }
+    setReviewBanner(null);
+  }
 
   const [backupBusy, setBackupBusy] = useState(false);
   const [backupMsg, setBackupMsg] = useState("");
@@ -187,6 +216,26 @@ export default function SuperAdminDashboard() {
           </div>
         )}
 
+        {reviewBanner && (
+          <div className="notice review-banner" role="status">
+            <Icon name="monthly" />
+            <div>
+              <strong>{niceMonthName(reviewBanner.month)} review is ready.</strong> {reviewBanner.headline}{" "}
+              <a
+                href="#monthly-review"
+                onClick={() => {
+                  closeReviewBanner();
+                }}
+              >
+                Read the review
+              </a>
+            </div>
+            <button className="btn ghost small" type="button" onClick={closeReviewBanner} aria-label="Dismiss">
+              <Icon name="close" width="14" height="14" />
+            </button>
+          </div>
+        )}
+
         <PageHead
           eyebrow={rangeLabel}
           title={`${greeting()}, ${firstName}`}
@@ -277,6 +326,8 @@ export default function SuperAdminDashboard() {
             </div>
           </div>
         </section>
+
+        <MonthlyReview onDefaultLoaded={handleReviewLoaded} />
 
         <section className="section">
           <div className="section-head">
