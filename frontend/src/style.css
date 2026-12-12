@@ -582,3 +582,39 @@ input.code-input{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospac
 }
 .compare-table td:first-child{white-space:nowrap;}
 .compare-table tr td.neg{color:var(--negative);}
+
+/* Review: period switch, short summary, folded full explanation */
+.segmented.period-switch{grid-template-columns:repeat(3,auto); padding:3px;}
+.segmented.period-switch button{padding:5px 14px; min-height:28px; font-size:12.5px;}
+.date-pick{display:inline-flex; align-items:center; gap:8px; font-size:12.5px; color:var(--muted); margin:0;}
+.date-pick input{width:auto; min-height:34px; padding-top:5px; padding-bottom:5px;}
+.sum-figs{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); border:1px solid var(--line); border-radius:var(--radius); margin:12px 0 16px;}
+.sum-fig{padding:12px 16px; min-width:0;}
+.sum-fig + .sum-fig{border-left:1px solid var(--line);}
+.sum-label{font-size:10.5px; text-transform:uppercase; letter-spacing:.12em; color:var(--muted); font-weight:600;}
+.sum-value{font-family:var(--serif); font-size:24px; font-weight:500; line-height:1.2; margin-top:4px; font-variant-numeric:lining-nums tabular-nums; white-space:nowrap;}
+.sum-value small{font-family:var(--sans); font-size:11px; color:var(--muted);}
+.sum-value.neg{color:var(--negative);}
+.sum-change{font-size:12.5px; font-weight:600; margin-top:2px; color:var(--ink-2); font-variant-numeric:lining-nums tabular-nums;}
+.sum-change.good{color:var(--green-700);}
+.sum-change.bad{color:var(--negative);}
+.sum-prev{font-size:11.5px; color:var(--muted); font-variant-numeric:lining-nums tabular-nums;}
+.short-reasons{list-style:none; padding:0; margin:10px 0 0;}
+.short-reasons li{display:flex; justify-content:space-between; gap:14px; padding:7px 0; border-top:1px solid var(--line); color:var(--ink-2);}
+.short-reasons .reason-effect{font-size:13px;}
+.short-reasons .reason-effect.neg{color:var(--negative);}
+.full-explain{margin-top:12px; border-top:1px solid var(--line); padding-top:10px;}
+.full-explain > summary{cursor:pointer; font-size:13px; font-weight:600; color:var(--gold-dark); display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; list-style-position:inside;}
+.full-explain > summary:hover{color:var(--ink);}
+.warn-count{display:inline-flex; align-items:center; gap:5px; color:var(--ink-2); font-weight:500;}
+.warn-count svg{color:var(--gold-dark);}
+@media (max-width:640px){
+  .sum-fig{padding:10px 10px;}
+  .sum-label{font-size:9.5px; letter-spacing:.08em;}
+  .sum-value{font-size:17px;}
+  .sum-value small, .chg-amt, .sum-prev{display:none;}
+  .sum-change{font-size:12px;}
+  .segmented.period-switch{flex:1 1 100%;}
+  .date-pick{flex:1 1 100%;}
+  .date-pick input{flex:1;}
+}
