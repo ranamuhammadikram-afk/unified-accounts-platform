@@ -197,6 +197,9 @@ function hasData(m) {
  */
 function explain(o) {
   const { cur, prev, yoy, history = [], labels, partial, currency = "SAR", scope, businessChanges = [] } = o;
+  // Week/day reviews leave out rent and salaries (they are monthly) and compare sales less purchases.
+  const NET = o.netName || "Net income";
+  const histUnit = o.histUnit || "months";
   const M = (n) => money(n, currency);
   const reasons = [];
   const checks = [];
@@ -213,11 +216,26 @@ function explain(o) {
       netChangePct: null,
     };
   }
+  if (!hasData(cur)) {
+    return {
+      tone: "none",
+      headline: `Nothing has been entered for ${labels.cur} yet.`,
+      summary: `${labels.prev.charAt(0).toUpperCase()}${labels.prev.slice(1)} had sales of ${M(prev.sales)}. Check that the entries are up to date.`,
+      reasons,
+      checks,
+      netChange: null,
+      netChangePct: null,
+    };
+  }
   if (!hasData(prev)) {
     return {
       tone: "none",
-      headline: `${labels.cur}: net ${cur.net >= 0 ? "income" : "loss"} of ${M(cur.net)} on sales of ${M(cur.sales)}.`,
-      summary: `There are no entries for ${labels.prev}, so there is nothing to compare with yet.`,
+      headline: o.netName
+        ? `${labels.cur}: sales of ${M(cur.sales)}, ${NET.toLowerCase()} ${cur.net < 0 ? "−" : ""}${M(cur.net)}.`
+        : `${labels.cur}: net ${cur.net >= 0 ? "income" : "loss"} of ${M(cur.net)} on sales of ${M(cur.sales)}.`,
+      summary: o.period && o.period !== "month"
+        ? `No entries were made for ${labels.prev}, so there is nothing to compare with.`
+        : `There are no entries for ${labels.prev}, so there is nothing to compare with yet.`,
       reasons,
       checks,
       netChange: null,
@@ -237,7 +255,7 @@ function explain(o) {
   if (dSales !== 0) {
     const p = pctChange(cur.sales, prev.sales);
     let t = `Sales ${dSales > 0 ? "rose" : "fell"} by ${M(dSales)}${p !== null ? ` (${dSales > 0 ? "+" : "−"}${pctText(p)})` : ""} to ${M(cur.sales)}.`;
-    if (cur.salesDays && prev.salesDays) {
+    if (cur.salesDays && prev.salesDays && !(cur.days === 1 && prev.days === 1)) {
       const daysEffect = (cur.salesDays - prev.salesDays) * prev.avgDailySales;
       const rateEffect = (cur.avgDailySales - prev.avgDailySales) * cur.salesDays;
       const ap = pctChange(cur.avgDailySales, prev.avgDailySales);
@@ -263,7 +281,18 @@ function explain(o) {
       const top = [...businessChanges].sort((a, b) => Math.abs(b.salesChange) - Math.abs(a.salesChange))[0];
       if (top && top.salesChange) t += ` The biggest change was at ${top.name} (${top.salesChange > 0 ? "+" : "−"}${M(top.salesChange)}).`;
     }
-    reasons.push({ key: "sales", impact: dSales, text: t });
+    let short = `Sales ${dSales > 0 ? "+" : "−"}${M(dSales)}${p !== null ? ` (${dSales > 0 ? "+" : "−"}${pctText(p)})` : ""}`;
+    if (cur.salesDays && prev.salesDays && !(cur.days === 1 && prev.days === 1)) {
+      const daysEffect = (cur.salesDays - prev.salesDays) * prev.avgDailySales;
+      const rateEffect = (cur.avgDailySales - prev.avgDailySales) * cur.salesDays;
+      if (cur.salesDays !== prev.salesDays && Math.abs(daysEffect) > Math.abs(rateEffect)) short += cur.salesDays > prev.salesDays ? " — more trading days" : " — fewer days with sales";
+      else if (Math.abs(rateEffect) >= 1) short += rateEffect > 0 ? " — more sold per day" : " — less sold per day";
+    }
+    if (scope === "total" && businessChanges.length > 1) {
+      const top = [...businessChanges].sort((a, b) => Math.abs(b.salesChange) - Math.abs(a.salesChange))[0];
+      if (top && top.salesChange && Math.sign(top.salesChange) === Math.sign(dSales)) short += `, mainly ${top.name}`;
+    }
+    reasons.push({ key: "sales", impact: dSales, text: t, short });
   }
 
   // ---- purchases / expenses ----
@@ -299,13 +328,20 @@ function explain(o) {
       .filter((x) => x.d !== 0 && Math.sign(x.d) === Math.sign(dExpense))
       .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))[0];
     if (sup && Math.abs(sup.d) >= Math.abs(dExpense) * 0.25) {
-      t += sup.isNew && sup.d > 0 ? ` New supplier this month: ${sup.n} (${M(sup.d)}).` : ` Largest supplier change: ${sup.n} (${sup.d > 0 ? "+" : "−"}${M(sup.d)}).`;
+      t += sup.isNew && sup.d > 0 ? ` New supplier in ${labels.cur}: ${sup.n} (${M(sup.d)}).` : ` Largest supplier change: ${sup.n} (${sup.d > 0 ? "+" : "−"}${M(sup.d)}).`;
     }
     if (cur.largest && cur.largest.type === "expense" && dExpense > 0 && cur.largest.amount >= cur.expense * 0.2 && cur.expense > 0) {
       const what = [cur.largest.description, cur.largest.supplier].filter(Boolean).join(" — ");
       t += ` It includes one large purchase of ${M(cur.largest.amount)} on ${dayLabel(cur.largest.date)}${what ? ` (${what.slice(0, 80)})` : ""}, which may be a one-off.`;
     }
-    reasons.push({ key: "expense", impact: -dExpense, text: t });
+    let short = `Purchases ${dExpense > 0 ? "+" : "−"}${M(dExpense)}${p !== null ? ` (${dExpense > 0 ? "+" : "−"}${pctText(p)})` : ""}`;
+    if (cats.length) {
+      const off = offsets[0] && Math.abs(offsets[0].d) >= Math.abs(cats[0].d) * 0.25 ? offsets[0] : null;
+      short += off
+        ? ` — ${CATEGORY_LABEL[cats[0].c]} ${cats[0].d > 0 ? "up" : "down"}, ${CATEGORY_LABEL[off.c]} ${off.d > 0 ? "up" : "down"}`
+        : ` — mostly ${CATEGORY_LABEL[cats[0].c]}`;
+    }
+    reasons.push({ key: "expense", impact: -dExpense, text: t, short });
   }
 
   // Fixed costs / salaries for "all businesses": describe each business that moved, so timing
@@ -333,13 +369,19 @@ function explain(o) {
       const { lines, timing } = byBusiness("fixedCost", () => "fixed costs (rent etc.)");
       let t = `Fixed costs ${dFixed > 0 ? "rose" : "fell"} by ${M(dFixed)} to ${M(cur.fixedCost)}. ${lines.join("; ")}.`;
       if (timing) t += " Costs that appear in only one of the two months are usually timing differences (for example rent paid for several months at once), not a real change in cost.";
-      reasons.push({ key: "fixed", impact: -dFixed, text: t, timing });
+      reasons.push({ key: "fixed", impact: -dFixed, text: t, timing, short: `Fixed costs ${dFixed > 0 ? "+" : "−"}${M(dFixed)}${timing ? " — timing difference (e.g. rent)" : ""}` });
     }
     if (dSalary !== 0) {
       const { lines, timing } = byBusiness("salary", () => "salaries");
       let t = `Salaries ${dSalary > 0 ? "rose" : "fell"} by ${M(dSalary)} to ${M(cur.salary)}. ${lines.join("; ")}.`;
       if (timing && parts.some((b) => b.cur.salary === 0 && b.prev.salary > 0)) t += " If those salaries have been paid, they still need to be entered.";
-      reasons.push({ key: "salary", impact: -dSalary, text: t, timing });
+      reasons.push({
+        key: "salary",
+        impact: -dSalary,
+        text: t,
+        timing,
+        short: `Salaries ${dSalary > 0 ? "+" : "−"}${M(dSalary)}${parts.some((b) => b.cur.salary === 0 && b.prev.salary > 0) ? " — some not entered yet" : ""}`,
+      });
     }
   }
 
@@ -364,7 +406,13 @@ function explain(o) {
       const s = timing.join("; ");
       t += ` ${s.charAt(0).toUpperCase()}${s.slice(1)} — this is usually a timing difference (for example rent paid for several months at once), not a real change in cost.`;
     }
-    reasons.push({ key: "fixed", impact: -dFixed, text: t.trim(), timing: timing.length > 0 });
+    reasons.push({
+      key: "fixed",
+      impact: -dFixed,
+      text: t.trim(),
+      timing: timing.length > 0,
+      short: `Fixed costs ${dFixed > 0 ? "+" : "−"}${M(dFixed)}${timing.length ? " — timing difference (e.g. rent)" : ""}`,
+    });
   }
 
   // ---- salaries ----
@@ -378,7 +426,13 @@ function explain(o) {
       const p = pctChange(cur.salary, prev.salary);
       t = `Salaries ${dSalary > 0 ? "rose" : "fell"} by ${M(dSalary)} (${dSalary > 0 ? "+" : "−"}${pctText(p)}) to ${M(cur.salary)}.`;
     }
-    reasons.push({ key: "salary", impact: -dSalary, text: t, timing: cur.salary === 0 || prev.salary === 0 });
+    reasons.push({
+      key: "salary",
+      impact: -dSalary,
+      text: t,
+      timing: cur.salary === 0 || prev.salary === 0,
+      short: `Salaries ${dSalary > 0 ? "+" : "−"}${M(dSalary)}${cur.salary === 0 ? " — not entered yet" : prev.salary === 0 ? ` — none in ${labels.prev}` : ""}`,
+    });
   }
 
   reasons.sort((a, b) => Math.abs(b.impact) - Math.abs(a.impact));
@@ -392,12 +446,14 @@ function explain(o) {
   const sameDays = o.daysElapsed === 1 ? "the same day of" : "the same days of";
   const against = partial ? `${sameDays} ${labels.prev}` : labels.prev;
   if (flat) {
-    headline = `Net ${cur.net >= 0 ? "income" : "loss"} was about the same as ${against}: ${M(cur.net)}.`;
+    headline = o.netName
+      ? `${NET} was about the same as ${against}: ${cur.net < 0 ? "−" : ""}${M(cur.net)}.`
+      : `Net ${cur.net >= 0 ? "income" : "loss"} was about the same as ${against}: ${M(cur.net)}.`;
   } else if (prev.net > 0 && cur.net > 0) {
-    headline = `Net income ${dNet > 0 ? "rose" : "fell"} by ${M(dNet)} (${dNet > 0 ? "+" : "−"}${pctText(netP)}) to ${M(cur.net)}, compared with ${against}.`;
+    headline = `${NET} ${dNet > 0 ? "rose" : "fell"} by ${M(dNet)} (${dNet > 0 ? "+" : "−"}${pctText(netP)}) to ${M(cur.net)}, compared with ${against}.`;
   } else {
-    const word = (n) => (n >= 0 ? `a profit of ${M(n)}` : `a loss of ${M(n)}`);
-    headline = `The result moved from ${word(prev.net)} in ${partial ? `${sameDays} ${labels.prev}` : labels.prev} to ${word(cur.net)} — ${dNet > 0 ? "an improvement" : "a drop"} of ${M(dNet)}.`;
+    const word = (n) => (o.netName ? `${n < 0 ? "−" : ""}${M(n)}` : n >= 0 ? `a profit of ${M(n)}` : `a loss of ${M(n)}`);
+    headline = `${o.netName ? NET : "The result"} moved from ${word(prev.net)} in ${partial ? `${sameDays} ${labels.prev}` : labels.prev} to ${word(cur.net)} — ${dNet > 0 ? "an improvement" : "a drop"} of ${M(dNet)}.`;
   }
   const lead = shown[0];
   const leadWords = {
@@ -433,15 +489,16 @@ function explain(o) {
       }`,
     });
   }
-  if (cur.net < 0 && hasData(cur)) {
+  if (cur.net < 0 && hasData(cur) && !o.netName) {
     checks.push({ level: "warn", text: `${labels.cur} ${partial ? "is showing" : "closed with"} a loss of ${M(cur.net)}: costs (${M(cur.outflow)}) are higher than sales (${M(cur.sales)}).` });
   }
-  if (cur.purchaseRatio !== null && prev.purchaseRatio !== null && cur.purchaseRatio - prev.purchaseRatio >= 5) {
+  const daily = o.period === "day"; // purchases are made in batches, so ratios mean little for one day
+  if (!daily && cur.purchaseRatio !== null && prev.purchaseRatio !== null && cur.purchaseRatio - prev.purchaseRatio >= 5) {
     checks.push({
       level: "warn",
       text: `Purchases are ${Math.round(cur.purchaseRatio)}% of sales, up from ${Math.round(prev.purchaseRatio)}%. Check supplier prices, waste and stock levels.`,
     });
-  } else if (cur.purchaseRatio !== null && prev.purchaseRatio !== null && prev.purchaseRatio - cur.purchaseRatio >= 5) {
+  } else if (!daily && cur.purchaseRatio !== null && prev.purchaseRatio !== null && prev.purchaseRatio - cur.purchaseRatio >= 5) {
     checks.push({ level: "info", text: `Purchases fell to ${Math.round(cur.purchaseRatio)}% of sales (from ${Math.round(prev.purchaseRatio)}%), which helped the margin.` });
   }
   // Leave out costs that appear in only one of the two months (timing), so they don't trigger a false alarm.
@@ -458,8 +515,8 @@ function explain(o) {
   }
   const sp = pctChange(cur.sales, prev.sales);
   const op = pctChange(cur.outflow - tCur, prev.outflow - tPrev);
-  if (sp !== null && op !== null && op - sp >= 10 && cur.outflow - tCur > prev.outflow - tPrev) {
-    checks.push({ level: "warn", text: `Total costs grew faster than sales (${op >= 0 ? "+" : "−"}${pctText(op)} costs against ${sp >= 0 ? "+" : "−"}${pctText(sp)} sales).` });
+  if (!daily && sp !== null && op !== null && op - sp >= 10 && cur.outflow - tCur > prev.outflow - tPrev) {
+    checks.push({ level: "warn", text: `${o.netName ? "Purchases" : "Total costs"} grew faster than sales (${op >= 0 ? "+" : "−"}${pctText(op)} ${o.netName ? "purchases" : "costs"} against ${sp >= 0 ? "+" : "−"}${pctText(sp)} sales).` });
   }
   if (o.missingSalesDates && o.missingSalesDates.length) {
     const list = o.missingSalesDates.slice(0, 6).map(dayLabel).join(", ");
@@ -477,7 +534,7 @@ function explain(o) {
           if (fell.length) {
             checks.push({
               level: "warn",
-              text: `${b.name}: ${CATEGORY_LABEL[k]} purchases of ${M(a)} appear this month for the first time while ${CATEGORY_LABEL[fell[0]]} dropped by ${M(b.prev.expenseByCategory[fell[0]] - b.cur.expenseByCategory[fell[0]])}. Check whether purchases are now entered under a different category.`,
+              text: `${b.name}: ${CATEGORY_LABEL[k]} purchases of ${M(a)} appear in ${labels.cur} for the first time while ${CATEGORY_LABEL[fell[0]]} dropped by ${M(b.prev.expenseByCategory[fell[0]] - b.cur.expenseByCategory[fell[0]])}. Check whether purchases are now entered under a different category.`,
             });
           }
         }
@@ -499,7 +556,7 @@ function explain(o) {
       if (b.missingSalesDates && b.missingSalesDates.length) {
         checks.push({ level: "warn", text: `${b.name}: no sales were entered on ${b.missingSalesDates.length} day${b.missingSalesDates.length === 1 ? "" : "s"} (${b.missingSalesDates.slice(0, 6).map(dayLabel).join(", ")}${b.missingSalesDates.length > 6 ? " …" : ""}).` });
       }
-      if (b.cur.net < 0 && hasData(b.cur)) checks.push({ level: "warn", text: `${b.name} ${partial ? "is showing" : "made"} a loss of ${M(b.cur.net)}.` });
+      if (b.cur.net < 0 && hasData(b.cur) && !o.netName) checks.push({ level: "warn", text: `${b.name} ${partial ? "is showing" : "made"} a loss of ${M(b.cur.net)}.` });
     }
   }
   const tooEarly = partial && o.daysElapsed < 7;
@@ -511,7 +568,7 @@ function explain(o) {
     if (ap !== null) {
       checks.push({
         level: "info",
-        text: `${partial ? "At the current pace, sales" : "Sales"} ${partial ? "would be" : "were"} ${pctText(ap)} ${ap >= 0 ? "above" : "below"} the average of the previous ${history.length} months (${M(avgSales)} a month; average net ${avgNet < 0 ? "loss" : "income"} ${M(avgNet)}).`,
+        text: `${partial ? "At the current pace, sales" : "Sales"} ${partial ? "would be" : "were"} ${pctText(ap)} ${ap >= 0 ? "above" : "below"} the average of the previous ${history.length} ${histUnit} (${M(avgSales)}; average ${o.netName ? NET.toLowerCase() : `net ${avgNet < 0 ? "loss" : "income"}`} ${avgNet < 0 && o.netName ? "−" : ""}${M(avgNet)}).`,
       });
     }
   }
@@ -523,11 +580,18 @@ function explain(o) {
     });
   }
 
+  if (o.period === "day" && dExpense !== 0) {
+    checks.push({ level: "info", text: "Purchases are often bought for several days at once, so daily purchase figures jump around; sales are the better guide for a single day." });
+  }
+  if (o.period && o.period !== "month") {
+    checks.push({ level: "info", text: "Rent and salaries are monthly, so they are left out here; see the monthly review for the full result." });
+  }
+
   return {
     tone,
     headline,
     summary,
-    reasons: shown.map(({ key, impact, text }) => ({ key, impact: round2(impact), text })),
+    reasons: shown.map(({ key, impact, text, short }) => ({ key, impact: round2(impact), text, short: short || text })),
     checks,
     netChange: dNet,
     netChangePct: netP === null ? null : Math.round(netP * 10) / 10,
